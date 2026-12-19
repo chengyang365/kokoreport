@@ -96,7 +96,8 @@
 <body>
     <div id="root"></div>
 
-    <script type="text/babel">
+    <script src="integration-context.js"></script>
+<script type="text/babel">
         const { useState, useRef, useEffect, useLayoutEffect } = React;
 
         const Icon = ({ name, className }) => {
@@ -115,8 +116,6 @@
             const [activeTab, setActiveTab] = useState('edit'); // 'edit' or 'preview'
 
             // Data
-            const dummyDetails = "1. Guru mengambil kehadiran ahli.\n2. Guru menerangkan aktiviti yang akan dijalankan pada hari ini.\n3. Murid menjalankan aktiviti dengan bimbingan guru.\n4. Sesi soal jawab dan rumusan aktiviti.";
-            const dummyReflection = "Aktiviti berjalan lancar. Kehadiran murid amat menggalakkan. Murid menunjukkan minat yang mendalam terhadap aktiviti yang dijalankan.";
 
             // 修改：将选项改为分类对象
             const groupOptions = {
@@ -176,7 +175,7 @@
             ];
 
             const initialState = {
-                week: '', groupName: '', groupType: 'Pasukan Badan Beruniform', date: '', time: '7:00 pagi - 8:00 pagi', location: '',
+                week: '', activityTitle: '', objective: '', impact: '', context: null, groupName: '', groupType: 'Pasukan Badan Beruniform', date: '', time: '7:00 pagi - 8:00 pagi', location: '',
                 attendance: '', totalStudents: '', teacher: '', 
                 details: '', reflection: '', 
                 sivikValue: '', sivikSubValue: '', sivikActivity: '', 
@@ -206,6 +205,7 @@
 
             const handleInputChange = (e) => {
                 const { id, value } = e.target;
+if (formData.context && ['groupType','groupName','date','attendance','totalStudents','activityTitle'].includes(id)) return;
                 
                 // 如果改变的是类别 (Group Type)，需要重置团体名称
                 if (id === 'groupType') {
@@ -215,6 +215,23 @@
                 }
             };
 
+            const importMeeting = async (e) => {
+                const file = e.target.files[0]; e.target.value = '';
+                if (!file) return;
+                try {
+                    if (file.size > 16384) throw new Error('Fail JSON terlalu besar / JSON 文件过大');
+                    const context = window.LGEKokuContext.parse(await file.text());
+                    if (!window.confirm('Ganti borang dan gambar semasa? / 确认清空当前报告并导入活动资料？')) return;
+                    setFormData({...initialState, ...window.LGEKokuContext.fields(context), context, time:''});
+                } catch(err) { alert(err.message); }
+            };
+            const verifyReport = () => {
+                if (!formData.week.trim() || !formData.groupName || !formData.date || !formData.time.trim() || !formData.location.trim() || !formData.teacher.trim() || !formData.details.trim() || !formData.reflection.trim()) {
+                    alert('Lengkapkan maklumat dan laporan sebenar / 请填写完整活动资料及真实报告'); return false;
+                }
+                if(formData.attendance==='' || formData.totalStudents==='' || !Number.isInteger(Number(formData.attendance)) || !Number.isInteger(Number(formData.totalStudents)) || Number(formData.attendance)<0 || Number(formData.totalStudents)<=0 || Number(formData.attendance)>Number(formData.totalStudents)){alert('Bilangan kehadiran tidak sah / 出席人数无效');return false;}
+                return true;
+            };
             // 处理公民教育核心价值变化
             const handleSivikValueChange = (e) => {
                 setFormData(prev => ({ 
@@ -229,7 +246,7 @@
             };
 
             const handleImageUpload = (e) => {
-                const files = Array.from(e.target.files);
+                const files = Array.from(e.target.files).filter(f=>["image/jpeg","image/png","image/webp"].includes(f.type) && f.size<=4*1024*1024);
                 if (formData.images.length + files.length > 4) return;
                 files.forEach(file => {
                     const reader = new FileReader();
@@ -256,13 +273,7 @@
 
             // --- Google Drive Saving Logic ---
             const handleSaveToDrive = async () => {
-                const gasUrl = "https://script.google.com/a/macros/moe-dl.edu.my/s/AKfycbzCxjicV2MxUFAocYX5b7tPFbydiN3xw6Zrr6xgAOTQOQb1wz0TMINQcZu2QKRMND34hQ/exec";
-                
-                if (!gasUrl) {
-                    alert("请先在代码中配置您的 Google Apps Script URL (GAS URL)。");
-                    return;
-                }
-
+                if(!verifyReport()) return;
                 try {
                     setIsGenerating(true);
                     setStatusMsg('正在后台处理高清排版 (Rendering)...');
@@ -360,25 +371,11 @@
                         currentY = splitY;
                     }
                     
-                    const pdfBase64 = pdf.output('datauristring').split(',')[1];
-                    setStatusMsg('正在上传至 Google Drive (Uploading)...');
-                    
-                    await fetch(gasUrl, {
-                        method: 'POST',
-                        mode: 'no-cors',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            base64: pdfBase64,
-                            fileName: `Laporan_Minggu_${formData.week || 'X'}_${formData.groupName || 'Unit'}.pdf`,
-                            groupName: formData.groupName || "Lain-lain"
-                        })
-                    });
-
-                    setTimeout(() => {
-                        setIsGenerating(false);
-                        alert("请求已发送！文件将保存至 '" + (formData.groupName || 'Lain-lain') + "' 文件夹中。");
-                    }, 1500);
-
+                    const filename = formData.context ? 'LG-eKoku_'+formData.context.activity_id+'.pdf' : 'Laporan_Kokurikulum.pdf';
+                    if(pdf.output('blob').size>5*1024*1024) alert('PDF melebihi 5 MB. Kurangkan saiz gambar sebelum arkib. / PDF 超过 5MB，请缩小照片后再归档。');
+                    pdf.save(filename);
+                    setIsGenerating(false);
+                    alert('PDF dimuat turun. Muat naik melalui LG e-Koku untuk arkib. / PDF 已下载，请在 LG e-Koku 授权界面上传归档。');
                 } catch (error) {
                     console.error(error);
                     setIsGenerating(false);
@@ -409,7 +406,7 @@
                                         SISTEM PENJANAAN LAPORAN <br/> AKTIVITI KOKURIKULUM MINGGUAN <br/> SJK (C) LADANG GRISEK
                                     </p>
                                 </div>
-                                <button onClick={() => setFormData(initialState)} className="ml-auto text-xs font-bold text-slate-400 hover:text-red-500 transition-colors uppercase flex flex-col items-center">
+                                <button onClick={() => {if(window.confirm('Set semula borang? / 确认重置？')) setFormData(initialState)}} className="ml-auto text-xs font-bold text-slate-400 hover:text-red-500 transition-colors uppercase flex flex-col items-center">
                                     <Icon name="rotate-ccw" className="w-4 h-4 mb-0.5" />
                                     <span className="scale-75">重置</span>
                                 </button>
@@ -425,7 +422,7 @@
                                     <h3 className="text-xs font-black text-slate-600 uppercase tracking-wider">设置与资料 (Maklumat Asas)</h3>
                                 </div>
                                 
-                                <div className="bg-indigo-50 p-3 rounded-lg border border-indigo-100 mb-2">
+                                <div className="bg-emerald-50 p-3 rounded-lg border border-emerald-200 mb-2"><label className="font-bold text-sm">LG e-Koku · Import JSON / 导入活动</label><input className="w-full mt-2 text-xs" type="file" accept=".json,application/json" onChange={importMeeting} /><p className="text-xs mt-2">{formData.context ? '已导入 · '+formData.context.year+' · '+formData.context.unit_name+' · '+formData.context.title : '本地导入摘要；不会发送至旧上传地址。'}</p></div><div className="bg-indigo-50 p-3 rounded-lg border border-indigo-100 mb-2">
                                     <div className="grid grid-cols-2 gap-3">
                                         <div>
                                             <label className="block text-[11px] font-bold text-indigo-700 mb-1">字体 (Font)</label>
@@ -449,7 +446,7 @@
                                     </div>
                                     <div>
                                         <label className="block text-[11px] font-bold text-slate-500 mb-1">类别 (Bidang)</label>
-                                        <select id="groupType" value={formData.groupType} onChange={handleInputChange} className="w-full border p-2.5 rounded-lg text-sm bg-white outline-none">
+                                        <select id="groupType" disabled={!!formData.context} value={formData.groupType} onChange={handleInputChange} className="w-full border p-2.5 rounded-lg text-sm bg-white outline-none">
                                             {/* 使用 Object.keys 动态生成类别选项 */}
                                             {Object.keys(groupOptions).map(key => (
                                                 <option key={key} value={key}>{key}</option>
@@ -459,10 +456,10 @@
                                 </div>
                                 <div>
                                     <label className="block text-[11px] font-bold text-slate-500 mb-1">团体 (Unit)</label>
-                                    <select id="groupName" value={formData.groupName} onChange={handleInputChange} className="w-full border p-2.5 rounded-lg text-sm bg-white outline-none">
+                                    <select id="groupName" disabled={!!formData.context} value={formData.groupName} onChange={handleInputChange} className="w-full border p-2.5 rounded-lg text-sm bg-white outline-none">
                                         <option value="">-- 请选择 --</option>
                                         {/* 根据选择的类别显示对应的团体 */}
-                                        {groupOptions[formData.groupType] && groupOptions[formData.groupType].map(opt => (
+                                        {[...new Set([...(groupOptions[formData.groupType] || []), ...(formData.context ? [formData.context.unit_name] : [])])].map(opt => (
                                             <option key={opt} value={opt}>{opt}</option>
                                         ))}
                                     </select>
@@ -470,7 +467,7 @@
                                 <div className="grid grid-cols-2 gap-3">
                                     <div>
                                         <label className="block text-[11px] font-bold text-slate-500 mb-1">日期 (Tarikh)</label>
-                                        <input type="date" id="date" value={formData.date} onChange={handleInputChange} className="w-full border p-2.5 rounded-lg text-sm outline-none" />
+                                        <input type="date" id="date" disabled={!!formData.context} value={formData.date} onChange={handleInputChange} className="w-full border p-2.5 rounded-lg text-sm outline-none" />
                                     </div>
                                     <div>
                                         <label className="block text-[11px] font-bold text-slate-500 mb-1">地点 (Tempat)</label>
@@ -484,11 +481,11 @@
                                 <div className="grid grid-cols-2 gap-3 bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
                                     <div>
                                         <label className="block text-[10px] font-bold text-indigo-600 mb-1 text-center">出席人数 (Bilangan Hadir)</label>
-                                        <input type="number" id="attendance" value={formData.attendance} onChange={handleInputChange} className="w-full border border-indigo-100 bg-indigo-50/30 p-2 rounded text-sm font-bold text-center outline-none" />
+                                        <input type="number" id="attendance" disabled={!!formData.context} value={formData.attendance} onChange={handleInputChange} className="w-full border border-indigo-100 bg-indigo-50/30 p-2 rounded text-sm font-bold text-center outline-none" />
                                     </div>
                                     <div>
                                         <label className="block text-[10px] font-bold text-indigo-600 mb-1 text-center">总人数 (Jumlah Ahli)</label>
-                                        <input type="number" id="totalStudents" value={formData.totalStudents} onChange={handleInputChange} className="w-full border border-indigo-100 bg-indigo-50/30 p-2 rounded text-sm font-bold text-center outline-none" />
+                                        <input type="number" id="totalStudents" disabled={!!formData.context} value={formData.totalStudents} onChange={handleInputChange} className="w-full border border-indigo-100 bg-indigo-50/30 p-2 rounded text-sm font-bold text-center outline-none" />
                                     </div>
                                 </div>
                             </div>
@@ -501,7 +498,7 @@
                                 </div>
 
                                 <div>
-                                    <label className="block text-[11px] font-bold text-slate-500 mb-1">活动详情 (Butiran Aktiviti)</label>
+                                    <label className="block text-[11px] font-bold text-slate-500 mb-1">活动名称 (Tajuk)</label><input id="activityTitle" disabled={!!formData.context} value={formData.activityTitle} onChange={handleInputChange} className="w-full border p-2.5 rounded-lg text-sm mb-2" /><label className="block text-[11px] font-bold text-slate-500 mb-1">活动目标 (Objektif)</label><textarea id="objective" rows="2" value={formData.objective} onChange={handleInputChange} className="w-full border p-2.5 rounded-lg text-sm mb-2" /><label className="block text-[11px] font-bold text-slate-500 mb-1">活动成果 (Impak)</label><textarea id="impact" rows="2" value={formData.impact} onChange={handleInputChange} className="w-full border p-2.5 rounded-lg text-sm mb-2" /><label className="block text-[11px] font-bold text-slate-500 mb-1">活动详情 (Butiran Aktiviti)</label>
                                     <textarea id="details" rows="4" value={formData.details} onChange={handleInputChange} className="w-full border p-2.5 rounded-lg text-sm outline-none leading-relaxed" placeholder="Contoh: 1. Guru mengambil kehadiran..."></textarea>
                                 </div>
 
@@ -593,20 +590,20 @@
                                         </button>
                                     )}
                                 </div>
-                                <input type="file" ref={fileInputRef} hidden multiple onChange={handleImageUpload} />
+                                <input type="file" accept="image/jpeg,image/png,image/webp" ref={fileInputRef} hidden multiple onChange={handleImageUpload} />
                                 <p className="text-[10px] text-slate-400 text-center">最多上传 4 张图片 (Maksimum 4 Gambar)</p>
                             </div>
                         </div>
 
                         {/* Desktop Actions (Hidden on Mobile) */}
                         <div className="p-4 border-t border-slate-200 bg-white hidden lg:block">
-                            <button onClick={() => window.print()} className="w-full bg-slate-900 text-white py-3.5 rounded-xl font-bold hover:bg-indigo-700 transition-colors flex items-center justify-center gap-2 shadow-lg shadow-slate-900/10">
+                            <button onClick={() => {if(verifyReport()) window.print()}} className="w-full bg-slate-900 text-white py-3.5 rounded-xl font-bold hover:bg-indigo-700 transition-colors flex items-center justify-center gap-2 shadow-lg shadow-slate-900/10">
                                 <Icon name="printer" className="w-4 h-4" />
                                 打印 / 保存 PDF (Cetak / Simpan PDF)
                             </button>
                             <button onClick={handleSaveToDrive} className="w-full mt-2 bg-indigo-600 text-white py-3.5 rounded-xl font-bold hover:bg-indigo-700 transition-colors flex items-center justify-center gap-2 shadow-lg shadow-slate-900/10">
                                 <Icon name="cloud-upload" className="w-4 h-4" />
-                                保存至学校 Google Drive
+                                下载 PDF · 回传 LG e-Koku
                             </button>
                         </div>
                     </aside>
@@ -622,7 +619,7 @@
                                 <header className="report-header text-center border-b-[3pt] border-double border-black pb-2 mb-5">
                                     <h1 className="font-bold uppercase tracking-tight leading-none mb-1">SJK (C) LADANG GRISEK</h1>
                                     <h2 className="font-bold uppercase leading-tight">
-                                        LAPORAN AKTIVITI KOKURIKULUM MINGGUAN KE-{formData.week || "___"} TAHUN 2026
+                                        LAPORAN AKTIVITI KOKURIKULUM MINGGUAN KE-{formData.week || "___"} TAHUN {formData.context?.year || formData.date.slice(0,4) || "____"}
                                     </h2>
                                 </header>
 
@@ -636,9 +633,12 @@
                                 </div>
 
                                 <div className="space-y-5">
+{formData.activityTitle && <p className="font-bold">Tajuk: {formData.activityTitle}</p>}
+{formData.objective && <p className="whitespace-pre-wrap"><b>Objektif:</b> {formData.objective}</p>}
+{formData.impact && <p className="whitespace-pre-wrap"><b>Impak:</b> {formData.impact}</p>}
                                     <section className="avoid-break">
                                         <div className="bg-gray-100 p-1.5 px-3 border-l-[6px] border-black font-bold text-[11pt] mb-3 uppercase tracking-wide">1. Butiran Aktiviti</div>
-                                        <div className="pl-5 whitespace-pre-wrap leading-snug text-justify mb-4" style={{ fontSize: `${formData.fontSize}pt` }}>{formData.details || dummyDetails}</div>
+                                        <div className="pl-5 whitespace-pre-wrap leading-snug text-justify mb-4" style={{ fontSize: `${formData.fontSize}pt` }}>{formData.details || ""}</div>
 
                                         {/* 三大模块 - Compact Version - 已更新显示格式 */}
                                         <div className="grid grid-cols-3 gap-2 mb-2">
@@ -705,7 +705,7 @@
 
                                     <section className="avoid-break">
                                         <div className="bg-gray-100 p-1.5 px-3 border-l-[6px] border-black font-bold text-[11pt] mb-3 uppercase">3. Refleksi</div>
-                                        <div className="pl-5 italic leading-tight text-justify" style={{ fontSize: `${formData.fontSize}pt` }}>{formData.reflection || dummyReflection}</div>
+                                        <div className="pl-5 italic leading-tight text-justify" style={{ fontSize: `${formData.fontSize}pt` }}>{formData.reflection || ""}</div>
                                     </section>
                                 </div>
 
@@ -721,7 +721,7 @@
                                     <div className="flex flex-col">
                                         <p className="mb-14">Disemak oleh,</p>
                                         <div className="border-b-2 border-black w-full mb-1"></div>
-                                        <p className="font-bold uppercase">LIOW SOO CHEN</p>
+                                        <p className="font-bold uppercase">(NAMA PENYEMAK)</p>
                                         <p>GPK Kokurikulum</p>
                                         <p>SJK (C) Ladang Grisek</p>
                                     </div>
