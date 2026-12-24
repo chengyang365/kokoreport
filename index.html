@@ -176,7 +176,7 @@
 
             const initialState = {
                 week: '', activityTitle: '', objective: '', impact: '', context: null, groupName: '', groupType: 'Pasukan Badan Beruniform', date: '', time: '7:00 pagi - 8:00 pagi', location: '',
-                attendance: '', totalStudents: '', teacher: '', 
+                attendance: '', totalStudents: '', teacher: '', reviewer: '', 
                 details: '', reflection: '', 
                 sivikValue: '', sivikSubValue: '', sivikActivity: '', 
                 madaniFokus: '', madaniElemen: '', 
@@ -302,6 +302,14 @@ if (formData.context && ['groupType','groupName','date','attendance','totalStude
                         windowWidth: 1200 
                     });
                     
+                    // Positions of blocks that must stay on one page, in canvas pixels
+                    const cloneTop = clonedElement.getBoundingClientRect().top;
+                    const pxRatio = canvas.width / clonedElement.offsetWidth;
+                    const keepBlocks = [...clonedElement.querySelectorAll('.avoid-break')].map(el => {
+                        const box = el.getBoundingClientRect();
+                        return { top: Math.floor((box.top - cloneTop) * pxRatio), bottom: Math.ceil((box.bottom - cloneTop) * pxRatio) };
+                    });
+
                     document.body.removeChild(cloneContainer);
 
                     const ctx = canvas.getContext('2d');
@@ -316,7 +324,8 @@ if (formData.context && ['groupType','groupName','date','attendance','totalStude
                     let currentY = 0; 
 
                     while (currentY < imgHeight) {
-                        let cutY = currentY + pageHeightInCanvasPx;
+                        const topMargin = currentY > 0 ? 10 : 0; // mm, so later pages do not start at the paper edge
+                        const cutY = currentY + pageHeightInCanvasPx * (297 - topMargin) / 297;
                         
                         if (cutY >= imgHeight) {
                             const sliceHeight = imgHeight - currentY;
@@ -328,12 +337,16 @@ if (formData.context && ['groupType','groupName','date','attendance','totalStude
                             const sliceImg = tempCanvas.toDataURL('image/jpeg', 0.95);
                             if (currentY > 0) pdf.addPage();
                             const pdfSliceHeight = (sliceHeight * pdfWidth) / imgWidth;
-                            pdf.addImage(sliceImg, 'JPEG', 0, 0, pdfWidth, pdfSliceHeight);
+                            pdf.addImage(sliceImg, 'JPEG', 0, topMargin, pdfWidth, pdfSliceHeight);
                             break; 
                         } 
                         
                         const scanDist = Math.min(cutY - currentY, pageHeightInCanvasPx * 0.2); 
                         let splitY = cutY; 
+                        // Move a block that would be cut (such as the signatures) to the next page, unless it is taller than a page
+                        const cutBlocks = keepBlocks.filter(b => b.top > currentY && b.top < cutY && b.bottom > cutY && b.bottom - b.top <= pageHeightInCanvasPx);
+                        if (cutBlocks.length) splitY = Math.min(...cutBlocks.map(b => b.top));
+                        else {
                         const checkStartY = Math.floor(cutY - scanDist);
                         const checkHeight = Math.floor(scanDist);
                         const checkData = ctx.getImageData(0, checkStartY, imgWidth, checkHeight).data;
@@ -355,6 +368,7 @@ if (formData.context && ['groupType','groupName','date','attendance','totalStude
                                 break;
                             }
                         }
+                        }
 
                         const sliceHeight = splitY - currentY;
                         const sliceData = ctx.getImageData(0, currentY, imgWidth, sliceHeight);
@@ -366,13 +380,13 @@ if (formData.context && ['groupType','groupName','date','attendance','totalStude
                         
                         if (currentY > 0) pdf.addPage();
                         const pdfSliceHeight = (sliceHeight * pdfWidth) / imgWidth;
-                        pdf.addImage(sliceImg, 'JPEG', 0, 0, pdfWidth, pdfSliceHeight);
+                        pdf.addImage(sliceImg, 'JPEG', 0, topMargin, pdfWidth, pdfSliceHeight);
 
                         currentY = splitY;
                     }
                     
                     const filename = formData.context ? 'LG-eKoku_'+formData.context.activity_id+'.pdf' : 'Laporan_Kokurikulum.pdf';
-                    if(pdf.output('blob').size>5*1024*1024) alert('PDF melebihi 5 MB. Kurangkan saiz gambar sebelum arkib. / PDF 超过 5MB，请缩小照片后再归档。');
+                    if(pdf.output('blob').size>3*1024*1024) alert('PDF melebihi 3 MB. Kurangkan saiz gambar sebelum arkib. / PDF 超过 3MB，请缩小照片后再归档。');
                     pdf.save(filename);
                     setIsGenerating(false);
                     alert('PDF dimuat turun. Muat naik melalui LG e-Koku untuk arkib. / PDF 已下载，请在 LG e-Koku 授权界面上传归档。');
@@ -566,6 +580,10 @@ if (formData.context && ['groupType','groupName','date','attendance','totalStude
                                     <label className="block text-[11px] font-bold text-slate-500 mb-1">顾问老师 (Guru Penasihat)</label>
                                     <input type="text" id="teacher" value={formData.teacher} onChange={handleInputChange} className="w-full border p-2.5 rounded-lg text-sm outline-none" placeholder="Nama Guru" />
                                 </div>
+                                <div>
+                                    <label className="block text-[11px] font-bold text-slate-500 mb-1">审核人 (Disemak oleh)</label>
+                                    <input type="text" id="reviewer" value={formData.reviewer} onChange={handleInputChange} className="w-full border p-2.5 rounded-lg text-sm outline-none" placeholder="Nama GPK Kokurikulum" />
+                                </div>
                             </div>
 
                             {/* 图片上传 */}
@@ -721,7 +739,7 @@ if (formData.context && ['groupType','groupName','date','attendance','totalStude
                                     <div className="flex flex-col">
                                         <p className="mb-14">Disemak oleh,</p>
                                         <div className="border-b-2 border-black w-full mb-1"></div>
-                                        <p className="font-bold uppercase">(NAMA PENYEMAK)</p>
+                                        <p className="font-bold uppercase">{formData.reviewer || '\u00a0'}</p>
                                         <p>GPK Kokurikulum</p>
                                         <p>SJK (C) Ladang Grisek</p>
                                     </div>
